@@ -1,0 +1,12 @@
+# Dependencies are reinstalled inside the image, never copied from the host
+node_modules
+# Local SQLite data must never be baked into an image
+data
+# Git history, tests and scanner output are not needed at runtime
+.git
+test
+.semgrep
+# Local secrets file used by Docker Compose in Activity 12
+.env
+# Documentation files
+*.md
