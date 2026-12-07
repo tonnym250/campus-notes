@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 
 router.get('/health', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     req.app.locals.db.prepare('SELECT 1').get();
     res.json({ status: 'ok' });
