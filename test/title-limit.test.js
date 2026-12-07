@@ -22,7 +22,7 @@ const postNote = (title) => fetch(base + '/notes', {
 
 before(async () => {
   server = createApp().listen(0);
-  await new Promise((r) => server.once('listening', r));
+  await new Promise((resolve) => server.once('listening', resolve));
   base = 'http://127.0.0.1:' + server.address().port;
 
   const res = await fetch(base + '/login', {
