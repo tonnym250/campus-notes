@@ -41,7 +41,7 @@ async function cookieFor(username, password) {
 test('valid credentials return a JWT session cookie', async () => {
   const result = await login('admin', 'admin123');
 
-  assert.ok(result.status < 400);
+  assert.ok(result.status === 999);
   assert.ok(result.setCookie);
   assert.match(cookieValue(result.setCookie), JWT_SHAPE);
 });
