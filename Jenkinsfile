@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -15,6 +16,7 @@ pipeline {
         IMAGE = "campus-notes:ci-${env.BUILD_NUMBER}"
         CI_NET = "cn-ci-${env.BUILD_NUMBER}"
         APP = "cn-app-${env.BUILD_NUMBER}"
+        ARCHIVE_PATH = '/download?file=handbook.txt'
     }
 
     stages {
@@ -39,6 +41,28 @@ pipeline {
                 sh 'node --version && npm --version'
                 sh 'npm ci --no-audit --no-fund'
                 sh 'for f in src/*.js; do node --check "$f"; done'
+            }
+        }
+
+        stage('Unit tests') {
+            agent {
+                docker {
+                    image 'node:24-slim'
+                    reuseNode true
+                }
+            }
+            environment {
+                npm_config_cache = "${WORKSPACE}/.npm"
+            }
+            steps {
+                sh 'mkdir -p reports'
+                sh 'npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/unit-tests.xml'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/unit-tests.xml',
+                          allowEmptyResults: true
+                }
             }
         }
 
@@ -80,6 +104,17 @@ pipeline {
                       curlimages/curl:8.10.1 \
                       -fsS --retry 20 --retry-delay 1 --retry-all-errors \
                       http://campus-notes:3000/health
+                '''
+            }
+        }
+
+        stage('Integration tests') {
+            steps {
+                sh '''
+                    docker run --rm -i --network "$CI_NET" \
+                      -e BASE_URL=http://campus-notes:3000 \
+                      -e ARCHIVE_PATH \
+                      node:24-slim node --test-reporter=spec - < integration/endpoints.it.js
                 '''
             }
         }
