@@ -1,4 +1,3 @@
-k
 pipeline {
     agent any
 
