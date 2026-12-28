@@ -1,0 +1,34 @@
+rules:
+  - id: jwt-hardcoded-signing-secret
+    pattern: $JWT.sign($PAYLOAD, "...")
+    message: "JWT signing uses a hardcoded secret."
+    languages: [javascript]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-798"
+
+  - id: jwt-verify-without-algorithms
+    pattern: jwt.verify($TOKEN, $SECRET)
+    message: "JWT verification does not specify an allowed algorithm list."
+    languages: [javascript]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-347"
+
+  - id: cookie-missing-secure
+    patterns:
+      - pattern: $RES.cookie($NAME, $VALUE, $OPTIONS)
+      - pattern-not: '$RES.cookie($NAME, $VALUE, {..., secure: true, ...})'
+    message: "Cookie is missing the secure option."
+    languages: [javascript]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-614"
+
+  - id: admin-route-without-middleware
+    pattern: router.$METHOD("/admin/...", (req, res) => ...)
+    message: "Admin route may be missing authorization middleware."
+    languages: [javascript]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-285"

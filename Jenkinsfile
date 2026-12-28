@@ -1,4 +1,4 @@
-
+k
 pipeline {
     agent any
 
@@ -6,6 +6,14 @@ pipeline {
         timeout(time: 20, unit: 'MINUTES')
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    parameters {
+        choice(
+            name: 'SECURITY_GATE',
+            choices: ['enforce', 'audit'],
+            description: 'Security Quality Gate mode'
+        )
     }
 
     triggers {
@@ -56,12 +64,77 @@ pipeline {
             }
             steps {
                 sh 'mkdir -p reports'
-                sh 'npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/unit-tests.xml'
+                sh '''
+                    npm test -- \
+                      --test-reporter=spec \
+                      --test-reporter-destination=stdout \
+                      --test-reporter=junit \
+                      --test-reporter-destination=reports/unit-tests.xml
+                '''
             }
             post {
                 always {
                     junit testResults: 'reports/unit-tests.xml',
                           allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('SAST') {
+            agent {
+                docker {
+                    image 'semgrep/semgrep:1.183.0'
+                    args '--entrypoint='
+                    reuseNode true
+                }
+            }
+            environment {
+                HOME = "${WORKSPACE}/.ci-home"
+                SEMGREP_SEND_METRICS = 'off'
+            }
+            steps {
+                sh '''
+                    mkdir -p "$HOME"
+
+                    semgrep scan --metrics=off \
+                      --config .semgrep/rules.yml \
+                      --config .semgrep/lab-extra.yml \
+                      --json-output=semgrep-report.json src
+                '''
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'semgrep-report.json',
+                                     allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Security Quality Gate') {
+            agent {
+                docker {
+                    image 'node:24-slim'
+                    reuseNode true
+                }
+            }
+            steps {
+                script {
+                    def rc = sh(
+                        script: 'node ci/sast-gate.js semgrep-report.json',
+                        returnStatus: true
+                    )
+
+                    if (rc != 0) {
+                        if (params.SECURITY_GATE == 'audit') {
+                            unstable(
+                                "Security Quality Gate failed (exit ${rc}) - accepted in audit mode"
+                            )
+                        } else {
+                            error(
+                                "Security Quality Gate failed (exit ${rc}): campus-notes does not meet the minimum security standard"
+                            )
+                        }
+                    }
                 }
             }
         }
