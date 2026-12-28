@@ -36,7 +36,7 @@ jobs:
 
       - name: Compute image name
         id: names
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}-lab" >> "$GITHUB_OUTPUT"
 
       - name: Build lab-only image
         run: |
