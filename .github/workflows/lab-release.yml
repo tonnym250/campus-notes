@@ -1,0 +1,120 @@
+
+name: Lab release (vulnerable build)
+
+on:
+  push:
+    tags:
+      - 'v*-VULNERABLE'
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  LAB_NETWORK: campus-lab
+  LAB_SUBNET: 10.10.0.0/24
+  LAB_ONLY_ACK: I-UNDERSTAND-THIS-IS-VULNERABLE
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install and unit-test
+        run: |
+          npm ci
+          npm test
+
+      - name: Compute image name
+        id: names
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Build lab-only image
+        run: |
+          docker build -t campus-notes:base .
+          docker build -f release/Dockerfile.lab \
+            --build-arg BASE=campus-notes:base \
+            --build-arg LAB_NETWORK="$LAB_NETWORK" \
+            --build-arg LAB_SUBNET="$LAB_SUBNET" \
+            --build-arg VERSION="$GITHUB_REF_NAME" \
+            --build-arg REVISION="$GITHUB_SHA" \
+            -t campus-notes:lab-only \
+            -t "${{ steps.names.outputs.image }}:${{ github.ref_name }}" \
+            -t "${{ steps.names.outputs.image }}:lab-only" .
+
+      - name: Integration tests on internal-only network
+        run: |
+          set -e
+          docker network create --internal --subnet "$LAB_SUBNET" "$LAB_NETWORK"
+
+          cleanup() {
+            docker rm -f cn-release 2>/dev/null || true
+            docker network rm "$LAB_NETWORK" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name cn-release \
+            --network "$LAB_NETWORK" \
+            --network-alias campus-notes \
+            -e SESSION_SECRET=release-check \
+            -e LAB_ONLY_ACK \
+            campus-notes:lab-only
+
+          docker run --rm --network "$LAB_NETWORK" curlimages/curl:8.10.1 \
+            -fsS --retry 20 --retry-delay 1 --retry-all-errors \
+            http://campus-notes:3000/health
+
+          docker run --rm -i --network "$LAB_NETWORK" \
+            -e BASE_URL=http://campus-notes:3000 node:24-slim \
+            node --test-reporter=spec - < integration/endpoints.it.js
+
+          if docker run --rm --network none campus-notes:lab-only; then
+            echo "lab-guard did NOT refuse to start"
+            exit 1
+          fi
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image tags and record digest
+        id: push
+        run: |
+          docker push --all-tags "${{ steps.names.outputs.image }}"
+          DIGEST=$(docker image inspect campus-notes:lab-only \
+            --format '{{index .RepoDigests 0}}')
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.names.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cat > notes.md <<NOTES
+          WARNING: Deliberately vulnerable build. Isolated lab networks only.
+
+          Image: $IMAGE:$GITHUB_REF_NAME
+          Digest: $DIGEST
+
+          Run only on an isolated lab network.
+          Do not publish ports or deploy to public cloud infrastructure.
+          NOTES
+
+          gh release create "$GITHUB_REF_NAME" \
+            --prerelease \
+            --verify-tag \
+            --title "campus-notes $GITHUB_REF_NAME (lab only)" \
+            --notes-file notes.md
